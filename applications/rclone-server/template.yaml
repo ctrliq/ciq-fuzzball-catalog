@@ -62,7 +62,8 @@ services:
 {{- end }}
     mounts:
 {{- range $i, $v := $volumes }}
-      {{ $v.path }}: vol-{{ $i }}
+      {{ $v.path }}:
+        volume: vol-{{ $i }}
 {{- end }}
 
     cwd: {{ $root }}
