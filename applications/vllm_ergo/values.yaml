@@ -1,0 +1,207 @@
+values:
+  - name: Model
+    display_name: >-
+      HuggingFace model to serve, as an hf:// URI. Query parameters are passed
+      through to the download, so a revision can be pinned (?revision=<rev>)
+      and files the server does not read can be skipped
+      (?exclude=original/** — repositories that ship extra checkpoints can be
+      several times larger than the weights alone).
+    string_value: hf://Amazon-FMR/Ergo
+    display_category: Model
+  - name: Gpu
+    display_name: "GPU platform. The model's recipes cover NVIDIA GPUs only, so this preset offers nvidia only."
+    string_value: nvidia
+    options_input:
+      options: ["nvidia"]
+    display_category: Model
+  - name: AmdGpuFamily
+    display_name: >-
+      AMD GPU architecture family, used only when Gpu is amd: cdna for
+      MI-series datacenter GPUs, rdna for Radeon GPUs. Selects the matching
+      vLLM ROCm build.
+    string_value: cdna
+    options_input:
+      options: ["cdna", "rdna"]
+    display_category: Model
+  - name: HfTokenSecret
+    display_name: >-
+      Fuzzball secret holding a HuggingFace token (secret://user/<name>), used only
+      during model download. Required only for gated or private models.
+    secret_value:
+      reference: ""
+    display_category: Model
+
+  - name: Proxy
+    display_name: Front the replica pool with an in-workflow LiteLLM proxy holding the endpoint.
+    bool_value: true
+    display_category: Access
+  - name: Scope
+    display_name: >-
+      Authorization scope of the service endpoint: user, group, organization, or
+      public. Public adds an organization-scope endpoint that agents and gateways
+      discover and use without a key; outside callers use the public URL, with the
+      proxy's key at Proxy=true.
+    string_value: user
+    options_input:
+      options: ["user", "group", "organization", "public"]
+    display_category: Access
+  - name: ApiKeySecret
+    display_name: >-
+      Fuzzball secret holding the key the LiteLLM proxy enforces (master key), as
+      secret://user/<name>. Must be a user-scoped secret of type value whose content
+      starts with sk-. The definition carries only the reference; the key is resolved
+      at run time. Preferred over ApiKey, and used in preference to it when both
+      are set. Unused when proxy is disabled.
+    secret_value:
+      reference: ""
+    display_category: Access
+  - name: ApiKey
+    display_name: >-
+      OpenAI API key enforced by the LiteLLM proxy (master key), in plain text and stored
+      in the rendered definition (prefer ApiKeySecret). Must start with sk-. With neither
+      set, a key is generated at every workflow start and embedded in the definition.
+      Unused when proxy is disabled; access is then governed by the endpoint scope.
+    string_value: ""
+    display_category: Access
+
+  - name: MinReplicas
+    display_name: Minimum number of vLLM replicas. 0 enables scale-to-zero.
+    uint_value: 1
+    display_category: Scaling
+  - name: MaxReplicas
+    display_name: Maximum number of vLLM replicas.
+    uint_value: 2
+    display_category: Scaling
+  - name: ScaleUpRequestsPerMinute
+    display_name: >-
+      Request rate through the LiteLLM proxy (requests observed within a minute, at or
+      above this count) that adds a replica. Must be at least 1. Only used when proxy is
+      enabled.
+    uint_value: 30
+    display_category: Scaling
+  - name: ScaleUpCooldown
+    display_name: >-
+      Minimum seconds between scale-up actions. Replicas released while earlier ones are
+      still cold-starting count toward the pool, so during a long model load a low value
+      can provision more replicas than the eventual load needs; raise this toward your
+      model's cold-start time to limit overshoot. Only used when proxy is enabled.
+    uint_value: 1800
+    display_category: Scaling
+  - name: DrainPeriod
+    display_name: >-
+      Seconds a retiring replica keeps running after leaving rotation, so streaming
+      generations in flight can complete (maximum 600).
+    uint_value: 300
+    display_category: Scaling
+
+  - name: Volume
+    display_name: >-
+      Volume holding the downloaded model: 'ephemeral' (default; the model is
+      downloaded again every time the workflow starts) or the name of an existing
+      persistent volume to keep the model across workflow restarts. Mounted at
+      /data. The download directory is keyed on the repository and, when Model
+      pins one with ?revision=, the revision -- so several models and revisions
+      can share one persistent volume without overwriting each other.
+    string_value: ephemeral
+    display_category: Storage
+  - name: IngressTimeout
+    display_name: Timeout for the model download at workflow start.
+    string_value: 6h
+    display_category: Storage
+
+  - name: MaxContextSize
+    display_name: >-
+      Maximum context size. This will impact GPU memory usage. 1048576 is what
+      the model's recipe serves.
+    uint_value: 1048576
+    display_category: Model Configuration
+  - name: GpuMemoryUtilization
+    display_name: >-
+      Fraction of total GPU memory vLLM may use (weights + activations + KV
+      cache); the remainder after the weights becomes KV cache, so higher means
+      more context and concurrency. Lower it if vLLM aborts at start with "Free
+      memory on device ... is less than desired GPU memory utilization": on
+      small or shared vGPU slices, or on unified-memory systems such as the
+      NVIDIA DGX Spark, where GPU memory is shared with the host so 0.9 is
+      rarely free enough -- lower it (e.g. 0.7) to leave headroom for the
+      host and OS.
+    string_value: "0.9"
+    display_category: Model Configuration
+  - name: Nodes
+    display_name: >-
+      Nodes per replica. 1 serves each replica on a single node. A higher value
+      splits each replica across that many nodes, which start and stop together
+      and serve one endpoint. Needs at least one GPU per node. 2 is two 4-GPU
+      GB200 or GB300 trays in one NVLink domain.
+    uint_value: 2
+    display_category: Resources
+  - name: ExtraEnv
+    display_name: >-
+      Extra environment variables for vLLM, as space-separated NAME=VALUE pairs,
+      set on every node of a replica. Mostly for NCCL settings your network
+      needs, e.g. "NCCL_SOCKET_IFNAME=eth0 NCCL_DEBUG=WARN". The default is
+      the model recipe's settings for GB200 trays, plus NVIDIA_IMEX_CHANNELS=0,
+      which gives each node the IMEX channel that NVLink between trays needs.
+      Overriding replaces the whole list, so keep these and add yours.
+    string_value: "VLLM_USE_RUST_FRONTEND=1 VLLM_ENGINE_READY_TIMEOUT_S=1800 VLLM_ERGO_SP_FUSED_ALL_GATHER_MIN_ROWS=2048 VLLM_ENABLE_GEMM_RS=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True NCCL_CUMEM_ENABLE=1 NCCL_MNNVL_ENABLE=1 NCCL_NVLS_ENABLE=0 NVIDIA_IMEX_CHANNELS=0"
+    display_category: Model Configuration
+  - name: ExpertParallelism
+    display_name: >-
+      How the model is split across a replica's GPUs (Nodes x GpusPerNode).
+      This preset uses false (tensor parallelism) and adds
+      --enable-expert-parallel in ExtraArgs, so attention is split by tensor
+      parallelism and the experts by expert parallelism over the same 8 GPUs:
+      the layout of the model's 8-GPU recipe. auto or true switch attention to
+      data parallelism, which the recipe does not use for one 8-GPU group.
+    string_value: "false"
+    options_input:
+      options: ["auto", "true", "false"]
+    display_category: Model Configuration
+  - name: ExtraArgs
+    display_name: >-
+      Extra arguments for vllm serve. The default is the model recipe's tuning
+      (recipes.vllm.ai). Overriding replaces the whole list, so keep these and
+      add yours.
+    string_value: "--enable-expert-parallel --moe-backend deep_gemm_mega_moe --attention-backend FLASHINFER --enable-batch-sharded-sampling --max-num-seqs 64 --max-num-batched-tokens 8192 --enable-prefix-caching --async-scheduling --enable-auto-tool-choice --tool-call-parser ergo --tool-strict-level function --reasoning-parser ergo"
+    display_category: Model Configuration
+
+  - name: GpusPerNode
+    display_name: >-
+      GPUs on each node of a replica; a replica uses Nodes x this in total.
+      4 is one GB200 or GB300 tray.
+    uint_value: 4
+    display_category: Resources
+  - name: GpuModel
+    display_name: >-
+      GPU model to request; any GPU whose model name contains this text
+      matches. Set a model only your NVL72 nodes have (GB200 or GB300): the
+      IMEX channel that ExtraEnv asks for exists only on nodes with IMEX set
+      up, and a replica placed on any other node fails at start.
+    string_value: "GB200"
+    display_category: Resources
+  - name: CoresPerNode
+    display_name: CPU cores on each node of a replica.
+    uint_value: 64
+    display_category: Resources
+  - name: MemoryPerNode
+    display_name: Memory on each node of a replica.
+    string_value: 192GiB
+    display_category: Resources
+
+  - name: VllmImage
+    display_name: >-
+      vLLM container image used on the nvidia platform. The default is vLLM's
+      Ergo launch image (amd64 and arm64); no vLLM release serves Ergo yet.
+    string_value: docker://vllm/vllm-openai:amazon-fmr-ergo
+    display_category: Versions
+  - name: VllmRocmImage
+    display_name: >-
+      vLLM container image used on the amd platform. {family} is replaced with
+      AmdGpuFamily, selecting the matching ROCm build; an image without
+      {family} is used as given and must be a build for the installed GPUs.
+    string_value: docker://rocm/vllm:rocm7.14.0_{family}_ubuntu24.04_py3.14_pytorch_2.11.0_vllm_0.23.0
+    display_category: Versions
+  - name: LitellmImage
+    display_name: LiteLLM container image used when proxy is enabled.
+    string_value: docker://ghcr.io/berriai/litellm:v1.97.0
+    display_category: Versions
