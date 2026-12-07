@@ -16,9 +16,11 @@ values:
     display_category: Model
   - name: Model
     display_name: >-
-      Model the agent defaults to, named as the gateway serves it on /v1/models. Leave empty
-      to adopt whichever model the gateway is serving when the agent starts, which is what
-      you want when one gateway fronts a single pool.
+      Model the agent starts on, named as the gateway serves it on /v1/models. Set this to
+      choose the model. Left empty, the agent takes the first model the gateway serves, in
+      sorted order. That suits a gateway in front of one pool. With several pools it can be a
+      model whose context is below the 64000 tokens Hermes needs. Inside a session, switch
+      with /model <model> --provider custom:fuzzball.
     string_value: ""
     display_category: Model
   - name: MaxContextSize
@@ -30,6 +32,14 @@ values:
       serves -- an agent needs a large context and a model with a smaller window cannot run
       this entry at all.
     uint_value: 131072
+    display_category: Model
+  - name: AllowOpenRouter
+    display_name: >-
+      Let the agent send prompts to OpenRouter, off the cluster. Off by default, because
+      Hermes sends the next prompt to OpenRouter after a /model naming a model it cannot
+      place -- a typo, or a model the gateway does not serve. Off, that /model is refused.
+      Turn it on to use OpenRouter from this agent. That also brings the fallback back.
+    bool_value: false
     display_category: Model
 
   - name: EndpointAuth
