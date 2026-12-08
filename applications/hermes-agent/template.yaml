@@ -295,6 +295,13 @@ services:
       - ATTACH_INTERVAL={{ $attach_interval }}
       - BOOTSTRAP_WINDOW={{ $bootstrap_window }}
       - RUNTIME_DIR={{ $runtime }}
+      {{- if not .AllowOpenRouter }}
+      # Hermes resolves a /model naming a model it cannot place -- a typo, an
+      # unserved model -- against OpenRouter and sends the next prompt there,
+      # key or no key. An address nothing listens on makes that switch fail
+      # its model-list check, so Hermes refuses it instead.
+      - OPENROUTER_BASE_URL=http://127.0.0.1:1/openrouter-disabled/v1
+      {{- end }}
       {{- if $api_key_secret }}
       - MODEL_API_KEY={{ $api_key_secret }}
       {{- else if $api_key }}
@@ -702,7 +709,7 @@ services:
               return current
           return sorted(served)[0]
 
-      def write_config(base, model):
+      def write_config(base, model, served):
           config = load_config()
           if config is None:
               return False
@@ -724,6 +731,12 @@ services:
           entry = provider_entry(base)
           if model:
               entry["default_model"] = model
+          if served:
+              # Before a /model switch Hermes checks the gateway's model list
+              # with a bearer it never resolves from key_cmd, gets a 401, and
+              # refuses any model not declared here. Sorted, because the
+              # /v1/models order shifts and an unchanged list must compare equal.
+              entry["models"] = sorted(served)
           before = (providers.get(PROVIDER), dict(selected))
 
           providers[PROVIDER] = entry
@@ -865,7 +878,7 @@ services:
                       "workflow it can discover, or set Model explicitly")
               model = pick_model(served, state["model"])
 
-          if write_config(base, model) or moved:
+          if write_config(base, model, served) or moved:
               print("ATTACHED", base, model, flush=True)
           state["base"] = base
           state["model"] = model
