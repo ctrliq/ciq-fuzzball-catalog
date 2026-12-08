@@ -62,8 +62,16 @@ and takes the endpoint annotated `ciq.com/api: openai-gateway`, which is what
 the `litellm` entry marks its endpoint with -- and, at `Proxy=true`, the `vllm`
 entry marks its in-workflow proxy with. Discovery fails loudly, and the
 service stops, when no gateway is visible or when more than one is: at that
-point set `Endpoint` to choose. `Model` works the same way -- left empty, the
-agent adopts whatever the gateway is serving when it starts.
+point set `Endpoint` to choose.
+
+`Model` chooses the model the agent starts on. Left empty, the agent takes the
+first model the gateway serves, in sorted order. That suits a gateway in front
+of one pool. With several pools, the first one can have a context below the
+64000 tokens Hermes needs, and then every prompt fails. Set `Model` there:
+
+```
+fuzzball workflow catalog start hermes-agent --values Model=openai/gpt-oss-20b
+```
 
 Attachment then repeats every `AttachInterval` seconds, which is what makes the
 credential durable. The server grants an endpoint token no more lifetime than
@@ -77,8 +85,8 @@ restarting. A gateway that moves to a new URL is written into
 `config.yaml` by the same pass, but reaches only sessions started after it: a
 conversation already in flight keeps the provider it was created with.
 
-`ATTACHED` is logged when the gateway or model changes and `MINTED` on each
-rotation, so a healthy steady state is quiet rather than chatty. A pass that
+`ATTACHED` is logged when the gateway, the model or the gateway's model list
+changes and `MINTED` on each rotation, so a healthy steady state is quiet rather than chatty. A pass that
 fails logs `ATTACH-FAILED` and changes nothing, so the agent keeps working on
 the last good configuration until the credential it holds actually lapses.
 The first pass is different: it runs before Hermes starts and stops the service
@@ -95,6 +103,24 @@ rewrites the one entry and preserves the rest, but it round-trips the file
 through a YAML parser, so comments and hand-formatting do not survive. It sets
 the active model on the first attach and then leaves it alone, so a model you
 select from the dashboard stays selected.
+
+### Switching models in a session
+
+The attach pass also copies the gateway's model list into that entry's
+`models:`, so any model the gateway serves is one command away:
+
+```
+/model <model> --provider custom:fuzzball
+```
+
+Always give `--provider custom:fuzzball`. Before a switch, Hermes checks the
+gateway's model list, and that check cannot authenticate to a Fuzzball
+endpoint (a Hermes bug). Hermes then accepts only a model listed in `models:`,
+which is why the attach pass keeps that list current. Without `--provider`,
+Hermes refuses a served model, because it finds it under both `fuzzball` and
+`custom:fuzzball`, and treats any other name as an OpenRouter model. See
+`AllowOpenRouter` under [Things to know before you start
+it](#things-to-know-before-you-start-it).
 
 A gateway key, where one is set, is written into that file, which means a
 persistent `Volume` keeps it after the workflow ends, and the agent can read it
@@ -273,6 +299,8 @@ providers:
       x-litellm-api-key: sk-<your litellm virtual key>
     discover_models: true
     context_length: 32768
+    models:
+      - <each model the gateway serves that you want to switch to>
 
 model:
   provider: custom:fuzzball
@@ -326,11 +354,25 @@ Two further notes for a workstation:
   gateway has not discovered a model server yet, which is a problem on the
   cluster rather than on your machine.
 
-Switch between the cluster and anything else you have configured with
-`/model custom:fuzzball:<model>` inside a session.
+Switch to another cluster model inside a session with
+`/model <model> --provider custom:fuzzball`. Hermes accepts the switch only for
+a model listed under `models:`, because its check of the gateway's model list
+cannot authenticate with a `key_cmd` credential. List every model you want to
+switch to there. Always give `--provider`: Hermes sends the next prompt after a
+`/model` it cannot place to OpenRouter, with your OpenRouter key if you have
+one.
 
 ## Things to know before you start it
 
+- **A mistyped `/model` cannot send prompts off the cluster unless
+  `AllowOpenRouter=true`.** After a `/model` naming a model it cannot place --
+  a typo, or a model the gateway does not serve -- Hermes sends the next prompt
+  to OpenRouter, even with no OpenRouter key set. By default this entry points
+  Hermes' OpenRouter address at a local port nothing listens on, so that
+  `/model` is refused with an error naming `127.0.0.1:1/openrouter-disabled`.
+  To use OpenRouter from this agent, start it with
+  `--values AllowOpenRouter=true`. The fallback then comes back, so give
+  `--provider` on every `/model`.
 - **A discovered `vllm` pool needs no key.** With `Proxy=true`, which is its
   default, `vllm` annotates its in-workflow LiteLLM proxy endpoint
   `ciq.com/api: openai-gateway`, so this entry discovers it with no `Endpoint`
