@@ -145,7 +145,8 @@ agent given a `public` URL, or a cluster without caller identity -- the clean wa
 to pair the two is one Fuzzball secret named on both sides: set this entry's
 `ApiKeySecret` to it, and set the agent's own `ApiKeySecret` (`opencode` and
 `hermes-agent` each have a value by that name) to the same reference. Neither
-workflow definition then carries the key.
+workflow definition then carries the key. The agent also needs this pool's URL
+as its `Endpoint`: an agent sends a key only to an endpoint it was given.
 
 Set plainly instead, or left to generate, the key is written into the rendered
 workflow definition -- so re-rendering produces a different key, and anyone who

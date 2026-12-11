@@ -6,7 +6,8 @@ values:
       automatically: this workflow lists the Fuzzball endpoints its own identity can reach
       and registers every one annotated as a gateway as its own model provider. Set this to
       pin one particular endpoint and ignore the others, or to reach an OpenAI-compatible
-      API outside Fuzzball. A trailing /v1 is accepted and trimmed.
+      API outside Fuzzball. ApiKey and ApiKeySecret need it: a key goes only to the endpoint
+      named here. A trailing /v1 is accepted and trimmed.
     string_value: ""
     display_category: Model
   - name: GatewayApiValue
@@ -53,8 +54,9 @@ values:
       User-scoped Fuzzball secret (secret://user/<name>) holding the model API key, e.g. the
       LiteLLM key of a vllm or litellm workflow. Needed only with EndpointAuth=api-key, or on
       a cluster that does not sign caller identity; otherwise the endpoint identifies this
-      workflow to the proxy and no key is involved. Injected at runtime and never stored in
-      the rendered definition. Preferred over ApiKey.
+      workflow to the proxy and no key is involved. Needs Endpoint: the key is sent only to
+      the endpoint named there, never to a discovered one. Injected at runtime and never
+      stored in the rendered definition. Preferred over ApiKey.
     secret_value:
       reference: ""
     display_category: Model
@@ -62,7 +64,7 @@ values:
     display_name: >-
       Model API key in plain text, stored in the rendered definition (prefer ApiKeySecret).
       Needed only with EndpointAuth=api-key, or on a cluster that does not sign caller
-      identity.
+      identity. Needs Endpoint, as ApiKeySecret does.
     string_value: ""
     display_category: Model
   - name: TokenLifetime

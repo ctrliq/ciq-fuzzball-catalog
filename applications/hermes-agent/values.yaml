@@ -5,6 +5,7 @@ values:
       empty -- the default -- to find the gateway automatically: the agent lists the Fuzzball
       endpoints its own identity can reach and takes the one annotated as a gateway. Set this
       to pin one particular gateway, or to reach an OpenAI-compatible API outside Fuzzball.
+      ApiKey and ApiKeySecret need it: a key goes only to the gateway named here.
     string_value: ""
     display_category: Model
   - name: GatewayApiValue
@@ -60,7 +61,9 @@ values:
       with EndpointAuth=api-key, or on a cluster that does not sign caller identity;
       otherwise the endpoint identifies this workflow to the gateway and no key is involved.
       Mint a virtual key from the gateway rather than handing this workflow the master key.
-      Injected at runtime and never stored in the rendered definition. Preferred over ApiKey.
+      Needs Endpoint: the key is sent only to the gateway named there, never to a discovered
+      one. Injected at runtime and never stored in the rendered definition. Preferred over
+      ApiKey.
     secret_value:
       reference: ""
     display_category: Model
@@ -68,7 +71,7 @@ values:
     display_name: >-
       Gateway LiteLLM key in plain text, stored in the rendered definition (prefer
       ApiKeySecret). Needed only with EndpointAuth=api-key, or on a cluster that does not
-      sign caller identity.
+      sign caller identity. Needs Endpoint, as ApiKeySecret does.
     string_value: ""
     display_category: Model
   - name: TokenLifetime

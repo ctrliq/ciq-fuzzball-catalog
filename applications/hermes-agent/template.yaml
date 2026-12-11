@@ -53,11 +53,12 @@
   {{- fail "EndpointAuth=api-key needs ApiKeySecret or ApiKey" }}
 {{- end }}
 
-{{- /* Discovery needs the endpoints API, which needs this workflow's own
-       identity. An explicit third-party Endpoint is the only case where the
-       agent can attach without it. */}}
-{{- if and (eq $auth "api-key") (not $endpoint) }}
-  {{- fail "EndpointAuth=api-key needs an explicit Endpoint: gateway discovery mints its own credentials" }}
+{{- /* A key works on its gateway from anywhere, so it goes only to an endpoint
+       the user named. Discovery accepts any endpoint that claims to be a
+       gateway, including one another member of the organization started to
+       collect keys. */}}
+{{- if and (or $api_key_secret $api_key) (not $endpoint) }}
+  {{- fail "ApiKeySecret and ApiKey need an explicit Endpoint: a key is sent only to the gateway you name, never to a discovered one. Set Endpoint to the gateway the key belongs to, or, with EndpointAuth=fuzzball-token on a cluster that signs caller identity, leave the key empty" }}
 {{- end }}
 
 {{- $token_lifetime := int .TokenLifetime }}

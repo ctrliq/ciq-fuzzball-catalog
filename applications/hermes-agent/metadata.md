@@ -44,7 +44,10 @@ curl -X POST \
 ```
 
 then store it as a user-scoped Fuzzball secret and pass the reference as
-`ApiKeySecret` (`secret://user/<name>`).
+`ApiKeySecret` (`secret://user/<name>`), with the gateway's URL as `Endpoint`.
+A key needs `Endpoint`: the agent sends it only to the gateway you name, never
+to a discovered one, since anyone in the organization can start an endpoint
+that claims to be a gateway.
 
 ## Attaching to the gateway
 
@@ -62,7 +65,12 @@ and takes the endpoint annotated `ciq.com/api: openai-gateway`, which is what
 the `litellm` entry marks its endpoint with -- and, at `Proxy=true`, the `vllm`
 entry marks its in-workflow proxy with. Discovery fails loudly, and the
 service stops, when no gateway is visible or when more than one is: at that
-point set `Endpoint` to choose.
+point set `Endpoint` to choose. Discovery sends the gateway only a token minted
+for that one endpoint, never a key.
+
+Discovery trusts the annotation. An endpoint another member of the
+organization starts with it is taken like any gateway and receives the agent's
+prompts. Set `Endpoint` to use only a gateway you trust.
 
 `Model` chooses the model the agent starts on. Left empty, the agent takes the
 first model the gateway serves, in sorted order. That suits a gateway in front
@@ -256,7 +264,7 @@ printf '%s' 'a password you choose' | fuzzball secret create secret://user/herme
 openssl rand -hex 32 | fuzzball secret create secret://user/hermes-dashboard-session --type value
 openssl rand -hex 32 | fuzzball secret create secret://user/hermes-api-key --type value
 fuzzball workflow catalog start hermes-agent --values \
-  ApiKeySecret=secret://user/litellm-key,DashboardPasswordSecret=secret://user/hermes-dashboard-password,DashboardSessionSecret=secret://user/hermes-dashboard-session,ApiServerKeySecret=secret://user/hermes-api-key
+  DashboardPasswordSecret=secret://user/hermes-dashboard-password,DashboardSessionSecret=secret://user/hermes-dashboard-session,ApiServerKeySecret=secret://user/hermes-api-key
 ```
 
 The constraints on the three secrets are Hermes' own, and it enforces them in
@@ -388,12 +396,14 @@ one.
   `/v1/models`, and a gateway whose model pools have not started serves an
   empty list, which is indistinguishable from a misconfigured gateway. Start
   the model workflow first, or set `Model` explicitly to skip the check.
-- **A gateway restart can invalidate a key you gave this workflow.** The
-  `litellm` entry keeps its virtual keys in its database, which is on an
-  ephemeral volume by default, so restarting the gateway destroys them. The agent
-  will rediscover the new gateway and mint a fresh Fuzzball token for it, then
-  fail authentication with the dead LiteLLM key. Set the gateway's `Volume` to the
-  name of a persistent volume, or expect to mint a new key and restart the agent.
+- **A gateway restart strands an agent that holds a key.** A key run is pinned
+  to `Endpoint`, and a restarted gateway gets a new URL, so every attach pass
+  then fails with `is not an endpoint this workflow can reach` and the agent
+  keeps its last configuration until its token lapses. Restart the agent with the
+  gateway's new URL as `Endpoint`. The `litellm` entry also keeps its virtual keys
+  in its database, which is on an ephemeral volume by default, so a restart
+  destroys the key too: mint a new one, or set the gateway's `Volume` to the name
+  of a persistent volume.
 - **Generation length is bounded by the endpoint proxy's 10-minute idle
   timeout.** A response that produces nothing for longer than that window is
   cut off, which a long agentic turn on a slow model can reach.
