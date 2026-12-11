@@ -65,6 +65,15 @@
 {{- if not (has $scope (list "user" "group" "organization")) }}
   {{- fail "ServiceScope must be one of: user, group, organization" }}
 {{- end }}
+{{- /* Fuzzball's own rule for a persistent endpoint name. */}}
+{{- $persistentEndpoint := trim .PersistentEndpoint }}
+{{- if and $persistentEndpoint (or (gt (len $persistentEndpoint) 255) (not (regexMatch "^[a-z0-9]([a-z0-9_-]*[a-z0-9])?$" $persistentEndpoint))) }}
+  {{- fail "PersistentEndpoint must name a persistent endpoint: lowercase letters, digits, '-' and '_', starting and ending with a letter or digit" }}
+{{- end }}
+{{- $persistentVolume := ne (lower $volume) "ephemeral" }}
+{{- /* Names the workflow whose database last ran on a persistent volume. */}}
+{{- $volumeOwnerFile := "fuzzball-gateway-workflow" }}
+{{- $volumeLockFile := "fuzzball-gateway.lock" }}
 {{- $dbPort := randInt 10000 17000 }}
 {{- $llmPort := randInt 17000 24000 }}
 {{- $dbUser := "litellm" }}
@@ -76,7 +85,7 @@
 version: v4
 
 volumes:
-  {{- if eq (lower $volume) "ephemeral" }}
+  {{- if not $persistentVolume }}
   db: {}
   {{- else }}
   db:
@@ -97,6 +106,52 @@ services:
     script: |
       #!/bin/bash
       set -e
+{{- if $persistentVolume }}
+      # An flock held for as long as postgres runs: postgres inherits fd 9, and
+      # the kernel drops the lock however postgres exits, which postmaster.pid
+      # cannot tell. Two databases on one volume corrupt it, so a held lock
+      # stops this one. Storage without file locks (Lustre mounted without
+      # flock) leaves only volume-guard's check, with a warning. Storage whose
+      # locks are node-local (Lustre localflock, NFS nolock or local_lock,
+      # BeeGFS without global file locks) grants the lock on every node with
+      # no warning, so there it stops only a second database on the same node.
+      lock_volume() {
+        if ! exec 9>> {{ $dbMount }}/{{ $volumeLockFile }}; then
+          echo "FATAL: cannot open the lock file on volume {{ $volume }}" >&2
+          return 1
+        fi
+        locked=0
+        flock -w "$1" -E 75 9 || locked=$?
+        case "${locked}" in
+          0) ;;
+          75)
+            echo "FATAL: another gateway database is running on volume {{ $volume }}: it holds the volume lock." >&2
+            echo "Two databases on one volume corrupt it, so this one stops. Stop the other gateway, or start this one on another volume." >&2
+            return 1 ;;
+          # util-linux flock exits 65 or 71 when the filesystem refuses the lock.
+          65|71)
+            echo "WARNING: volume {{ $volume }} does not support file locks; only volume-guard keeps a second database off it" >&2 ;;
+          *)
+            echo "FATAL: flock failed with exit ${locked}, so the volume lock cannot be taken." >&2
+            echo "DatabaseImage must provide util-linux flock: the Debian-based postgres tags do, the alpine tags do not." >&2
+            return 1 ;;
+        esac
+      }
+      # Read by the volume-guard job of the next gateway started on this
+      # volume, so it is written as early as possible: before postgres starts
+      # on an initialized volume, and again once it is up, which covers an
+      # empty volume -- initdb needs it empty.
+      record_owner() {
+        printf '%s\n' "${FB_WORKFLOW_ID}" > {{ $dbMount }}/{{ $volumeOwnerFile }}.new
+        mv {{ $dbMount }}/{{ $volumeOwnerFile }}.new {{ $dbMount }}/{{ $volumeOwnerFile }}
+      }
+      fresh_volume=1
+      if [ -s {{ $dbMount }}/PG_VERSION ]; then
+        fresh_volume=
+        lock_volume 120
+        record_owner
+      fi
+{{- end }}
       docker-entrypoint.sh postgres -p {{ $dbPort }} &
       db_pid=$!
       # Forward shutdown so postgres exits cleanly; killed with the container
@@ -116,6 +171,17 @@ services:
         fi
         sleep 2
       done
+{{- if $persistentVolume }}
+      # On an empty volume the lock can only be taken now: initdb needs the
+      # directory empty. A database that holds it already started on this
+      # volume too, so this one stops.
+      if [ -n "${fresh_volume}" ] && ! lock_volume 0; then
+        kill -TERM "${db_pid}" 2> /dev/null || true
+        wait "${db_pid}" || true
+        exit 1
+      fi
+      record_owner
+{{- end }}
       set +e
       wait "${db_pid}"
       status=$?
@@ -135,6 +201,12 @@ services:
     mounts:
       {{ $dbMount }}:
         volume: db
+    {{- if $persistentVolume }}
+    depends-on:
+      - name: volume-guard
+        status: FINISHED
+        description: "Never start a second database on this volume"
+    {{- end }}
     network:
       host: true
       ports:
@@ -184,11 +256,14 @@ services:
           port: {{ $llmPort }}
           protocol: tcp
       endpoints:
-        - name: openai
+        - name: "{{ $persistentEndpoint | default "openai" }}"
           port-name: llm
           protocol: http
           type: subdomain
           scope: {{ $scope }}
+          {{- if $persistentEndpoint }}
+          persistent: true
+          {{- end }}
           annotations:
             # A different value from the one the gateway discovers models on
             # (DiscoveryApiValue, "openai"). That one means "a model is served
@@ -327,9 +402,10 @@ services:
           # instead of the caller's identity, which is what virtual keys need.
           if (api_key or "").strip() or (request.headers.get(KEY_HEADER) or "").strip():
               raise Exception("api key supplied; LiteLLM's key check decides")
-          # The endpoint the assertion must be bound to. FB_ENDPOINT_ID names the
-          # first endpoint in definition order, which is not necessarily this one.
-          endpoint_id = os.environ.get("FB_ENDPOINT_ID_OPENAI", "")
+          # The endpoint the assertion must be bound to. This service declares
+          # only it, and its name -- which the per-name variable follows --
+          # changes with PersistentEndpoint.
+          endpoint_id = os.environ.get("FB_ENDPOINT_ID", "")
           audiences = [f"endpoint:{endpoint_id}"] if endpoint_id else []
           try:
               claims = authenticate(request.headers.get(HEADER), audiences)
@@ -597,6 +673,137 @@ services:
         size: {{ .GatewayMemory }}
 
 jobs:
+{{- if $persistentVolume }}
+  # Two databases on one volume corrupt it, and nothing in Fuzzball stops a
+  # second gateway from mounting the volume -- a restart on a persistent
+  # endpoint does it on purpose. The database waits for this job, and this job
+  # waits for the workflow that last ran a database here to end. The
+  # database's own volume lock is the hard stop where the storage locks across
+  # nodes; this wait is what lets a restart through, and what explains a
+  # refusal.
+  volume-guard:
+    image:
+      uri: {{ $gatewayImage }}
+      {{- if $imageSecret }}
+      secret: {{ $imageSecret }}
+      {{- end }}
+    mounts:
+      {{ $dbMount }}:
+        volume: db
+    env:
+      - OWNER_FILE={{ $dbMount }}/{{ $volumeOwnerFile }}
+      - PID_FILE={{ $dbMount }}/postmaster.pid
+      - VOLUME_NAME={{ $volume }}
+      - WAIT_SECONDS=300
+      - NODE_TRUST_STORE={{ $nodeTrustStore }}
+    script: |
+      #!/bin/sh
+      set -e
+      cat > /tmp/guard.py <<'PYEOF'
+      import http.client, json, os, re, ssl, sys, time, urllib.error, urllib.request
+
+      OWNER_FILE = os.environ["OWNER_FILE"]
+      PID_FILE = os.environ["PID_FILE"]
+      VOLUME = os.environ["VOLUME_NAME"]
+      WAIT = int(os.environ["WAIT_SECONDS"])
+      ENDED = {"STAGE_STATUS_FINISHED", "STAGE_STATUS_FAILED", "STAGE_STATUS_CANCELED"}
+
+
+      def fail(msg):
+          sys.stderr.write("FATAL: " + msg + "\n")
+          raise SystemExit(1)
+
+
+      try:
+          with open(OWNER_FILE) as handle:
+              previous = handle.read().strip()
+      except FileNotFoundError:
+          print("volume " + VOLUME + " holds no database a gateway has recorded; starting")
+          raise SystemExit(0)
+      if not re.fullmatch(r"[A-Za-z0-9-]+", previous):
+          fail("the record of the workflow that last used volume " + VOLUME +
+               " is unreadable: " + repr(previous[:80]))
+
+      api = (os.environ.get("FB_OPENAPI_URL") or "").rstrip("/")
+      token = os.environ.get("FB_TOKEN", "")
+      if not (api and token):
+          fail("no workflow API token was injected, so this gateway cannot check whether "
+               "workflow " + previous + " still runs a database on volume " + VOLUME)
+
+      ctx = ssl.create_default_context()
+      if os.path.exists(os.environ["NODE_TRUST_STORE"]):
+          ctx.load_verify_locations(cafile=os.environ["NODE_TRUST_STORE"])
+      request = urllib.request.Request(api + "/v4/workflows/" + previous + ":status",
+                                       headers={"Authorization": "Bearer " + token})
+
+      deadline = time.time() + WAIT
+      running = False
+      reported = None
+      while True:
+          try:
+              with urllib.request.urlopen(request, context=ctx, timeout=30) as response:
+                  body = json.loads(response.read() or b"{}")
+              # proto3 JSON leaves out a zero enum: no status means pending.
+              state = body.get("workflowStatus") or "STAGE_STATUS_UNSPECIFIED"
+              if state in ENDED:
+                  print("workflow " + previous + ", which last used volume " + VOLUME +
+                        ", has ended (" + state + ")")
+                  break
+              running = True
+              last = "it is " + state
+          except urllib.error.HTTPError as err:
+              # A deleted workflow answers 403, not 404: its permissions go with
+              # it. Another user's database cannot be what runs here, since the
+              # data directory is private to its owner, so either means gone.
+              if err.code in (403, 404):
+                  print("workflow " + previous + ", which last used volume " + VOLUME +
+                        ", no longer exists: its status read returned HTTP %d" % err.code)
+                  break
+              last = "its status could not be read: HTTP %d %s" % (err.code, err.reason)
+          except (OSError, ValueError, http.client.HTTPException) as err:
+              last = "its status could not be read: %r" % err
+          if last != reported:
+              print("WAITING for workflow " + previous + ", which last used volume " + VOLUME +
+                    ", to end: " + last, flush=True)
+              reported = last
+          if time.time() >= deadline and running:
+              fail("volume " + VOLUME + " still holds the database of gateway workflow " +
+                   previous + " (" + last + " after %d seconds).\n" % WAIT +
+                   "Two gateways on one volume corrupt the database, so this gateway did not start.\n"
+                   "- Restarting on a persistent endpoint: make it take over at submission with\n"
+                   "  fuzzball endpoint update <endpoint id> --strategy start, then start again.\n"
+                   "  fuzzball endpoint list shows the id.\n"
+                   "- Otherwise: cancel workflow " + previous + " first, or start this gateway on another volume.")
+          if time.time() >= deadline:
+              fail("the status of workflow " + previous + ", which last used volume " + VOLUME +
+                   ", could not be read for %d seconds (" % WAIT + last + ").\n"
+                   "This gateway did not start, because it cannot tell whether that workflow still "
+                   "runs a database on the volume.\n"
+                   "Check that this node reaches the Fuzzball API and trusts its certificate, then start again.")
+          time.sleep(5)
+
+      # A cancelled workflow reads as ended before its node has stopped the
+      # containers. A clean postgres shutdown removes postmaster.pid; a killed
+      # one leaves it behind for good, so this wait is bounded. Where the
+      # storage supports file locks, the database's volume lock then decides.
+      settle = time.time() + 60
+      while os.path.exists(PID_FILE) and time.time() < settle:
+          time.sleep(2)
+      if os.path.exists(PID_FILE):
+          print("the previous database left " + PID_FILE + " behind; treating it as stale")
+      print("starting")
+      PYEOF
+      exec python3 /tmp/guard.py
+    resource:
+      cpu:
+        cores: 1
+      memory:
+        size: 256MB
+    policy:
+      timeout:
+        execute: 10m
+
+{{- end }}
   show-gateway:
     image:
       uri: {{ $curlImage }}
