@@ -222,15 +222,22 @@ None of these apply while `Volume` is `ephemeral`.
   instead, in two steps:
   - Before the database starts, a `volume-guard` job waits up to five minutes for the
     workflow that last ran a database on the volume to end. If it still runs after five
-    minutes, the new gateway stops and the old one keeps serving.
-    `fuzzball workflow log <workflow> volume-guard` shows why and what to do.
+    minutes, or its status cannot be read for that long, the new gateway stops and the
+    old one keeps serving. `fuzzball workflow log <workflow> volume-guard` shows why and
+    what to do.
   - The running database holds a file lock on the volume for as long as postgres runs,
     and the system drops it however postgres stops. A second database waits up to two
     minutes for the lock, then stops with `FATAL: another gateway database is running`.
 
+  The lock needs util-linux `flock` in `DatabaseImage`: the Debian-based postgres tags
+  have it, and with an alpine tag the database stops with a `FATAL` that says so.
   Storage without file locks, such as Lustre mounted without its `flock` option, gets
-  only the `volume-guard` check, and the database log warns about it. On an empty
-  volume the lock is taken only once postgres is up, because `initdb` needs the volume
-  empty. Two gateways started on one empty volume at the same moment can both run a
-  database briefly before one of them stops. A volume last used by a gateway from before
-  these checks carries no record and no lock, so its first start is not checked.
+  only the `volume-guard` check, and the database log warns about it. Storage whose
+  locks are node-local gets the lock on every node and logs nothing, so there the lock
+  stops only a second database on the same node. That covers Lustre mounted with
+  `localflock`, NFS mounted with `nolock` or `local_lock`, and BeeGFS without global file
+  locks. On an empty volume the lock is taken only once postgres is up, because `initdb`
+  needs the volume empty. Two gateways started on one empty volume at the same moment can
+  both run a database briefly before one of them stops. A volume last used by a gateway
+  from before these checks carries no record and no lock, so its first start is not
+  checked.

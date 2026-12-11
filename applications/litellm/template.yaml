@@ -111,7 +111,10 @@ services:
       # the kernel drops the lock however postgres exits, which postmaster.pid
       # cannot tell. Two databases on one volume corrupt it, so a held lock
       # stops this one. Storage without file locks (Lustre mounted without
-      # flock) leaves only volume-guard's check.
+      # flock) leaves only volume-guard's check, with a warning. Storage whose
+      # locks are node-local (Lustre localflock, NFS nolock or local_lock,
+      # BeeGFS without global file locks) grants the lock on every node with
+      # no warning, so there it stops only a second database on the same node.
       lock_volume() {
         if ! exec 9>> {{ $dbMount }}/{{ $volumeLockFile }}; then
           echo "FATAL: cannot open the lock file on volume {{ $volume }}" >&2
@@ -119,13 +122,20 @@ services:
         fi
         locked=0
         flock -w "$1" -E 75 9 || locked=$?
-        if [ "${locked}" -eq 75 ]; then
-          echo "FATAL: another gateway database is running on volume {{ $volume }}: it holds the volume lock." >&2
-          echo "Two databases on one volume corrupt it, so this one stops. Stop the other gateway, or start this one on another volume." >&2
-          return 1
-        elif [ "${locked}" -ne 0 ]; then
-          echo "WARNING: volume {{ $volume }} does not support file locks; only volume-guard keeps a second database off it" >&2
-        fi
+        case "${locked}" in
+          0) ;;
+          75)
+            echo "FATAL: another gateway database is running on volume {{ $volume }}: it holds the volume lock." >&2
+            echo "Two databases on one volume corrupt it, so this one stops. Stop the other gateway, or start this one on another volume." >&2
+            return 1 ;;
+          # util-linux flock exits 65 or 71 when the filesystem refuses the lock.
+          65|71)
+            echo "WARNING: volume {{ $volume }} does not support file locks; only volume-guard keeps a second database off it" >&2 ;;
+          *)
+            echo "FATAL: flock failed with exit ${locked}, so the volume lock cannot be taken." >&2
+            echo "DatabaseImage must provide util-linux flock: the Debian-based postgres tags do, the alpine tags do not." >&2
+            return 1 ;;
+        esac
       }
       # Read by the volume-guard job of the next gateway started on this
       # volume, so it is written as early as possible: before postgres starts
@@ -668,8 +678,9 @@ jobs:
   # second gateway from mounting the volume -- a restart on a persistent
   # endpoint does it on purpose. The database waits for this job, and this job
   # waits for the workflow that last ran a database here to end. The
-  # database's own volume lock is the hard stop; this wait is what lets a
-  # restart through, and what explains a refusal.
+  # database's own volume lock is the hard stop where the storage locks across
+  # nodes; this wait is what lets a restart through, and what explains a
+  # refusal.
   volume-guard:
     image:
       uri: {{ $gatewayImage }}
@@ -689,7 +700,7 @@ jobs:
       #!/bin/sh
       set -e
       cat > /tmp/guard.py <<'PYEOF'
-      import json, os, re, ssl, sys, time, urllib.error, urllib.request
+      import http.client, json, os, re, ssl, sys, time, urllib.error, urllib.request
 
       OWNER_FILE = os.environ["OWNER_FILE"]
       PID_FILE = os.environ["PID_FILE"]
@@ -726,7 +737,8 @@ jobs:
                                        headers={"Authorization": "Bearer " + token})
 
       deadline = time.time() + WAIT
-      waiting = False
+      running = False
+      reported = None
       while True:
           try:
               with urllib.request.urlopen(request, context=ctx, timeout=30) as response:
@@ -737,6 +749,7 @@ jobs:
                   print("workflow " + previous + ", which last used volume " + VOLUME +
                         ", has ended (" + state + ")")
                   break
+              running = True
               last = "it is " + state
           except urllib.error.HTTPError as err:
               # A deleted workflow answers 403, not 404: its permissions go with
@@ -744,16 +757,16 @@ jobs:
               # data directory is private to its owner, so either means gone.
               if err.code in (403, 404):
                   print("workflow " + previous + ", which last used volume " + VOLUME +
-                        ", no longer exists")
+                        ", no longer exists: its status read returned HTTP %d" % err.code)
                   break
-              last = "its status read failed with HTTP %d" % err.code
-          except (OSError, ValueError) as err:
-              last = "its status read failed: %r" % err
-          if not waiting:
-              print("WAITING for workflow " + previous + " to end: it still runs a gateway "
-                    "database on volume " + VOLUME, flush=True)
-              waiting = True
-          if time.time() >= deadline:
+              last = "its status could not be read: HTTP %d %s" % (err.code, err.reason)
+          except (OSError, ValueError, http.client.HTTPException) as err:
+              last = "its status could not be read: %r" % err
+          if last != reported:
+              print("WAITING for workflow " + previous + ", which last used volume " + VOLUME +
+                    ", to end: " + last, flush=True)
+              reported = last
+          if time.time() >= deadline and running:
               fail("volume " + VOLUME + " still holds the database of gateway workflow " +
                    previous + " (" + last + " after %d seconds).\n" % WAIT +
                    "Two gateways on one volume corrupt the database, so this gateway did not start.\n"
@@ -761,6 +774,12 @@ jobs:
                    "  fuzzball endpoint update <endpoint id> --strategy start, then start again.\n"
                    "  fuzzball endpoint list shows the id.\n"
                    "- Otherwise: cancel workflow " + previous + " first, or start this gateway on another volume.")
+          if time.time() >= deadline:
+              fail("the status of workflow " + previous + ", which last used volume " + VOLUME +
+                   ", could not be read for %d seconds (" % WAIT + last + ").\n"
+                   "This gateway did not start, because it cannot tell whether that workflow still "
+                   "runs a database on the volume.\n"
+                   "Check that this node reaches the Fuzzball API and trusts its certificate, then start again.")
           time.sleep(5)
 
       # A cancelled workflow reads as ended before its node has stopped the

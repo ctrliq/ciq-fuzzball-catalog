@@ -32,8 +32,9 @@ values:
       'ephemeral' (default; all of it is lost when the workflow stops) or the name of an
       empty persistent volume you own, to keep the gateway state across restarts. Only one
       gateway at a time can use a given volume: a gateway started on a volume that another
-      running gateway holds waits up to five minutes for it to end, then stops. Mounted at
-      /var/lib/postgresql/data
+      running gateway holds waits up to five minutes for it to end, then stops. Across
+      nodes this holds only where the storage's file locks are cluster-wide (see the
+      description). Mounted at /var/lib/postgresql/data
     string_value: ephemeral
     display_category: "Storage"
 
@@ -104,7 +105,8 @@ values:
     display_name: >-
       PostgreSQL container image, with an explicit tag or digest. It must be the official
       postgres image or a mirror of it: the database service relies on its
-      docker-entrypoint.sh and POSTGRES_* initialization.
+      docker-entrypoint.sh and POSTGRES_* initialization. With a persistent Volume it also
+      needs util-linux flock, which the Debian-based tags have and the alpine tags do not.
     string_value: "docker://postgres:16.15"
     display_category: "Container Versions"
 
