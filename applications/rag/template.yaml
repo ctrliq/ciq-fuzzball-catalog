@@ -95,7 +95,7 @@
          with the workflow's injected identity (the endpoint proxy rejects raw
          workflow tokens) and keeps it fresh through a local proxy, falling back
          to a harmless placeholder for endpoints that are not Fuzzball endpoints
-         or take no token. The script exports RAG_ENDPOINT_TOKEN either way;
+         or refuse a token. The script exports RAG_ENDPOINT_TOKEN either way;
          never default the workflow's FB_TOKEN itself — a real credential must
          not be sent to an arbitrary user-configured endpoint. */}}
   {{- $mint = true }}
@@ -190,10 +190,10 @@ files:
     # lapse under a running service. Instead a local proxy holds the token,
     # re-mints it at half its granted lifetime, renews this workflow's own token
     # in the background, and sets the current one on every request, and haiku.rag
-    # is pointed at the proxy. Non-Fuzzball hostnames and endpoints that take no
-    # token (public scope) get no proxy and a placeholder key; any other mint
-    # failure stops the service here rather than surfacing later as a provider
-    # error mid-ingest.
+    # is pointed at the proxy. Non-Fuzzball hostnames and endpoints that refuse
+    # a token (one whose workflow has ended) get no proxy and a placeholder key;
+    # any other mint failure stops the service here rather than surfacing later
+    # as a provider error mid-ingest.
     # Private to this service: nothing guarantees /tmp is not shared with the
     # other service, and the port and tokens here are this process tree's alone.
     RAG_AUTH_DIR=$(mktemp -d /tmp/rag-auth.XXXXXX)
@@ -318,8 +318,8 @@ files:
         try:
             mint()
         except Refused as exc:
-            # A public endpoint takes no token; one whose workflow has ended is
-            # refused the same way and fails the startup check below instead.
+            # Refused for good, most often because the endpoint's workflow has
+            # ended: go on without a token and let the startup check below fail.
             print(f"endpoint token refused ({exc}); continuing without", file=sys.stderr)
             return NO_TOKEN
         except httpx.HTTPStatusError as exc:
@@ -357,9 +357,9 @@ files:
                     mint()
                     print("MINTED", ENDPOINT_ID, file=sys.stderr, flush=True)
                 except Refused as exc:
-                    # Refused for good: the endpoint's workflow has ended (or the
-                    # endpoint went public). Asking again every pass changes
-                    # nothing, so say it once.
+                    # Refused for good, most often because the endpoint's workflow
+                    # has ended. Asking again every pass changes nothing, so say
+                    # it once.
                     refused = True
                     print("MINT-REFUSED", ENDPOINT_ID, repr(exc), file=sys.stderr, flush=True)
                 except Exception as exc:
