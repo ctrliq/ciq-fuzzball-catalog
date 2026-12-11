@@ -91,6 +91,38 @@ curl -X POST \
 
 then send `x-litellm-api-key: ${VIRTUAL_KEY}` alongside the Fuzzball token.
 
+### Keeping one URL across restarts
+
+Each start gives the gateway a new endpoint URL, so a client configured with the URL
+breaks when the gateway restarts. To keep one URL, serve the gateway on a [persistent
+endpoint](https://ui.stable.fuzzball.ciq.dev/docs/advanced-features/workflow-endpoints/).
+This needs Fuzzball v4.4.0 or later.
+
+1. Create the endpoint once, with the scope you give `ServiceScope`:
+
+   ```sh
+   fuzzball endpoint create my-gateway --scope organization --strategy start
+   ```
+
+2. Start the gateway on it, now and at every restart:
+
+   ```sh
+   fuzzball workflow catalog start "LiteLLM Model Gateway" \
+        --values PersistentEndpoint=my-gateway,ServiceScope=organization,Volume=my-gateway-db
+   ```
+
+`fuzzball endpoint list` shows the URL. It stays the same until you delete the endpoint,
+and while no gateway runs, it answers 503. Starting again on the same endpoint cancels the
+gateway that runs there. The CLI asks you to confirm this first, and `--yes` skips the
+question. Only the user who created the endpoint can start a gateway on it.
+
+`--strategy start` matters with a persistent `Volume`. With `start`, Fuzzball cancels the
+old gateway as the new one is submitted. With `ready`, the default, the old gateway keeps
+running until the new one is ready. On one volume the new gateway cannot get ready while
+the old one runs, so it stops after five minutes, and the old one keeps serving (see
+"Run one gateway per volume" below). To change it on an existing endpoint, run
+`fuzzball endpoint update <endpoint id> --strategy start`.
+
 ## Publishing a model to it
 
 Any workflow can advertise itself by annotating a service endpoint. The gateway reads two
@@ -185,6 +217,12 @@ None of these apply while `Volume` is `ephemeral`.
   anywhere else brings its own `pg_hba.conf`, and with `network: host: true` `initdb`'s
   default `trust` on 127.0.0.1 lets any process on the node connect as superuser. Only a
   data directory this entry initialized is known to close that.
-- **Run one gateway per volume.** Nothing stops a second workflow from mounting the same
-  volume. Its password reset succeeds and rewrites the shared role's password, so the first
-  workflow's `DATABASE_URL` stops working while both keep looking healthy.
+- **Run one gateway per volume.** Two databases on one volume corrupt it, and Fuzzball
+  lets a second workflow mount a volume that another one uses. The entry enforces it
+  instead. The database records its workflow on the volume, and before the next database
+  starts there, a `volume-guard` job waits up to five minutes for that workflow to end,
+  then up to a minute for its database to stop. If the workflow is still running after
+  five minutes, the new gateway stops and the old one keeps serving.
+  `fuzzball workflow log <workflow> volume-guard` shows why and what to do. A volume
+  last used before this check existed carries no record, so its first start is not
+  checked.
