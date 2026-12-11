@@ -219,10 +219,18 @@ None of these apply while `Volume` is `ephemeral`.
   data directory this entry initialized is known to close that.
 - **Run one gateway per volume.** Two databases on one volume corrupt it, and Fuzzball
   lets a second workflow mount a volume that another one uses. The entry enforces it
-  instead. The database records its workflow on the volume, and before the next database
-  starts there, a `volume-guard` job waits up to five minutes for that workflow to end,
-  then up to a minute for its database to stop. If the workflow is still running after
-  five minutes, the new gateway stops and the old one keeps serving.
-  `fuzzball workflow log <workflow> volume-guard` shows why and what to do. A volume
-  last used before this check existed carries no record, so its first start is not
-  checked.
+  instead, in two steps:
+  - Before the database starts, a `volume-guard` job waits up to five minutes for the
+    workflow that last ran a database on the volume to end. If it still runs after five
+    minutes, the new gateway stops and the old one keeps serving.
+    `fuzzball workflow log <workflow> volume-guard` shows why and what to do.
+  - The running database holds a file lock on the volume for as long as postgres runs,
+    and the system drops it however postgres stops. A second database waits up to two
+    minutes for the lock, then stops with `FATAL: another gateway database is running`.
+
+  Storage without file locks, such as Lustre mounted without its `flock` option, gets
+  only the `volume-guard` check, and the database log warns about it. On an empty
+  volume the lock is taken only once postgres is up, because `initdb` needs the volume
+  empty. Two gateways started on one empty volume at the same moment can both run a
+  database briefly before one of them stops. A volume last used by a gateway from before
+  these checks carries no record and no lock, so its first start is not checked.

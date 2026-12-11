@@ -73,6 +73,7 @@
 {{- $persistentVolume := ne (lower $volume) "ephemeral" }}
 {{- /* Names the workflow whose database last ran on a persistent volume. */}}
 {{- $volumeOwnerFile := "fuzzball-gateway-workflow" }}
+{{- $volumeLockFile := "fuzzball-gateway.lock" }}
 {{- $dbPort := randInt 10000 17000 }}
 {{- $llmPort := randInt 17000 24000 }}
 {{- $dbUser := "litellm" }}
@@ -106,6 +107,26 @@ services:
       #!/bin/bash
       set -e
 {{- if $persistentVolume }}
+      # An flock held for as long as postgres runs: postgres inherits fd 9, and
+      # the kernel drops the lock however postgres exits, which postmaster.pid
+      # cannot tell. Two databases on one volume corrupt it, so a held lock
+      # stops this one. Storage without file locks (Lustre mounted without
+      # flock) leaves only volume-guard's check.
+      lock_volume() {
+        if ! exec 9>> {{ $dbMount }}/{{ $volumeLockFile }}; then
+          echo "FATAL: cannot open the lock file on volume {{ $volume }}" >&2
+          return 1
+        fi
+        locked=0
+        flock -w "$1" -E 75 9 || locked=$?
+        if [ "${locked}" -eq 75 ]; then
+          echo "FATAL: another gateway database is running on volume {{ $volume }}: it holds the volume lock." >&2
+          echo "Two databases on one volume corrupt it, so this one stops. Stop the other gateway, or start this one on another volume." >&2
+          return 1
+        elif [ "${locked}" -ne 0 ]; then
+          echo "WARNING: volume {{ $volume }} does not support file locks; only volume-guard keeps a second database off it" >&2
+        fi
+      }
       # Read by the volume-guard job of the next gateway started on this
       # volume, so it is written as early as possible: before postgres starts
       # on an initialized volume, and again once it is up, which covers an
@@ -114,7 +135,10 @@ services:
         printf '%s\n' "${FB_WORKFLOW_ID}" > {{ $dbMount }}/{{ $volumeOwnerFile }}.new
         mv {{ $dbMount }}/{{ $volumeOwnerFile }}.new {{ $dbMount }}/{{ $volumeOwnerFile }}
       }
+      fresh_volume=1
       if [ -s {{ $dbMount }}/PG_VERSION ]; then
+        fresh_volume=
+        lock_volume 120
         record_owner
       fi
 {{- end }}
@@ -138,6 +162,14 @@ services:
         sleep 2
       done
 {{- if $persistentVolume }}
+      # On an empty volume the lock can only be taken now: initdb needs the
+      # directory empty. A database that holds it already started on this
+      # volume too, so this one stops.
+      if [ -n "${fresh_volume}" ] && ! lock_volume 0; then
+        kill -TERM "${db_pid}" 2> /dev/null || true
+        wait "${db_pid}" || true
+        exit 1
+      fi
       record_owner
 {{- end }}
       set +e
@@ -635,7 +667,9 @@ jobs:
   # Two databases on one volume corrupt it, and nothing in Fuzzball stops a
   # second gateway from mounting the volume -- a restart on a persistent
   # endpoint does it on purpose. The database waits for this job, and this job
-  # waits for the workflow that last ran a database here to end.
+  # waits for the workflow that last ran a database here to end. The
+  # database's own volume lock is the hard stop; this wait is what lets a
+  # restart through, and what explains a refusal.
   volume-guard:
     image:
       uri: {{ $gatewayImage }}
@@ -730,8 +764,9 @@ jobs:
           time.sleep(5)
 
       # A cancelled workflow reads as ended before its node has stopped the
-      # containers. A clean postgres shutdown removes its lock file; a killed
-      # one leaves it behind for good, so this wait is bounded.
+      # containers. A clean postgres shutdown removes postmaster.pid; a killed
+      # one leaves it behind for good, so this wait is bounded. Where the
+      # storage supports file locks, the database's volume lock then decides.
       settle = time.time() + 60
       while os.path.exists(PID_FILE) and time.time() < settle:
           time.sleep(2)
