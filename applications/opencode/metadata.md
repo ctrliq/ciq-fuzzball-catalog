@@ -32,6 +32,17 @@ Running several gateways at once is the normal case, so each becomes its own
 provider and every model it serves joins the picker. A run that can see no such
 endpoint at all stops, and so does one where none of them could be reached.
 
+Discovery sends each endpoint only a token minted for that one endpoint, which
+is useless anywhere else. A key is different, so `ApiKey` and `ApiKeySecret`
+need `Endpoint`: the key goes to the endpoint you name and never to a
+discovered one.
+
+Discovery trusts the annotation. An endpoint another member of the
+organization starts with it becomes a provider like any gateway. It can also
+become the default provider, even for a model name your own gateway serves.
+Prompts to it reach that member's workflow. Set `Endpoint` to use only an
+endpoint you trust.
+
 Each endpoint has its own base URL and credential, so they stay separate
 providers rather than merging. With one endpoint the provider is `fuzzball`,
 exactly as before; with several they are `fuzzball-1`, `fuzzball-2` and so on,
@@ -74,16 +85,18 @@ using this workflow's own injected identity, so no user credential is stored
 anywhere in the definition. The endpoint signs the caller's identity for the
 LiteLLM in front of the model, which admits the request on that alone, so no key
 is needed either.
-A key set anyway (`ApiKey` or `ApiKeySecret`) is still sent, in the
-`x-litellm-api-key` header, which LiteLLM v1.97.0 and later honour and the
-endpoint proxy leaves untouched -- and a key sent that way decides the request,
-with the signed identity used only when no key is sent. That is what a cluster
-whose nodes do not sign caller identity falls back to.
+A key set anyway (`ApiKey` or `ApiKeySecret`, with `Endpoint`) is still sent,
+in the `x-litellm-api-key` header, which LiteLLM v1.97.0 and later honour and
+the endpoint proxy leaves untouched -- and a key sent that way decides the
+request, with the signed identity used only when no key is sent. That is what a
+cluster whose nodes do not sign caller identity falls back to.
 
-Set `EndpointAuth=api-key` for a public Fuzzball endpoint or a third-party API,
-where the key is sent as the bearer token and nothing is minted. A public
-endpoint needs no token and the server refuses to mint one for it. Under
-`fuzzball-token` such an endpoint is logged as a warning and skipped rather than
+Set `EndpointAuth=api-key` for a third-party API or another organization's
+public endpoint, where the key is sent as the bearer token and nothing is
+minted. A public endpoint in your own organization works under `fuzzball-token`
+like any other: the server mints its token for members of the endpoint's
+organization. Under `fuzzball-token` an endpoint that refuses a token, such as
+one whose workflow has ended, is logged as a warning and skipped rather than
 stopping the workflow, so if it was the only one the service stops with `none of
 the discovered endpoints could be reached`; the `token-renewer` log carries the
 reason as a `MINT-REFUSED` or `MINT-FAILED` line.

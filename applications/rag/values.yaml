@@ -34,10 +34,10 @@ values:
     display_name: >-
       Fuzzball secret (secret://user/<name>) holding the model endpoint's API key,
       injected at runtime and never stored in the rendered definition. Preferred over
-      EndpointToken. Needed only for a 'public' endpoint, a third-party/external API, or
-      a cluster that does not sign caller identity; otherwise a Fuzzball endpoint in your
-      scope identifies this workflow to the proxy and no key is used (the services mint
-      their own endpoint access token at startup).
+      EndpointToken. Needed only for another organization's 'public' endpoint, a
+      third-party/external API, or a cluster that does not sign caller identity; otherwise
+      a Fuzzball endpoint in your scope identifies this workflow to the proxy and no key is
+      used (the services mint their own endpoint access token at startup).
     secret_value:
       reference: ""
     display_category: Models
@@ -46,8 +46,8 @@ values:
       Model endpoint API key in plain text, stored in the rendered definition (prefer
       EndpointTokenSecret). Same purpose and precedence as EndpointTokenSecret: a key
       that is sent decides the request, and the signed caller identity is used only when
-      no key is sent. Needed only for a 'public' endpoint, an external API, or a cluster
-      that does not sign caller identity.
+      no key is sent. Needed only for another organization's 'public' endpoint, an
+      external API, or a cluster that does not sign caller identity.
     string_value: ""
     display_category: Models
   - name: TokenLifetime
