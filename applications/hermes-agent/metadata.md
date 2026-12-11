@@ -52,8 +52,8 @@ that claims to be a gateway.
 ## Attaching to the gateway
 
 The agent supplies its own Fuzzball credential in `Authorization`, which the
-Fuzzball endpoint proxy consumes on any endpoint whose scope is not public. The
-gateway learns who the caller is from the identity that endpoint signs, so that
+Fuzzball endpoint proxy consumes at every scope, public included. The gateway
+learns who the caller is from the identity that endpoint signs, so that
 one credential is the whole request. Where a key applies, it travels in
 `x-litellm-api-key`, which the proxy leaves untouched, and the agent takes it
 from `ApiKeySecret`. A key sent that way decides the request; the signed identity

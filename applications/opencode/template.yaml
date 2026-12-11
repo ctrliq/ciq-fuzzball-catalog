@@ -533,9 +533,9 @@ services:
                       expires_at = mint(state, endpoint_id)
                   except HttpError as err:
                       if err.code in (400, 412):
-                          # Refused for good: the endpoint is public and takes no
-                          # token, or its workflow has ended. Asking again every
-                          # pass changes nothing either way.
+                          # Refused for good, most often because the endpoint's
+                          # workflow has ended: asking again every pass changes
+                          # nothing.
                           refused.add(endpoint_id)
                           print("MINT-REFUSED", endpoint_id, repr(err), flush=True)
                           continue
