@@ -91,6 +91,38 @@ curl -X POST \
 
 then send `x-litellm-api-key: ${VIRTUAL_KEY}` alongside the Fuzzball token.
 
+### Keeping one URL across restarts
+
+Each start gives the gateway a new endpoint URL, so a client configured with the URL
+breaks when the gateway restarts. To keep one URL, serve the gateway on a [persistent
+endpoint](https://ui.stable.fuzzball.ciq.dev/docs/advanced-features/workflow-endpoints/).
+This needs Fuzzball v4.4.0 or later.
+
+1. Create the endpoint once, with the scope you give `ServiceScope`:
+
+   ```sh
+   fuzzball endpoint create my-gateway --scope organization --strategy start
+   ```
+
+2. Start the gateway on it, now and at every restart:
+
+   ```sh
+   fuzzball workflow catalog start "LiteLLM Model Gateway" \
+        --values PersistentEndpoint=my-gateway,ServiceScope=organization,Volume=my-gateway-db
+   ```
+
+`fuzzball endpoint list` shows the URL. It stays the same until you delete the endpoint,
+and while no gateway runs, it answers 503. Starting again on the same endpoint cancels the
+gateway that runs there. The CLI asks you to confirm this first, and `--yes` skips the
+question. Only the user who created the endpoint can start a gateway on it.
+
+`--strategy start` matters with a persistent `Volume`. With `start`, Fuzzball cancels the
+old gateway as the new one is submitted. With `ready`, the default, the old gateway keeps
+running until the new one is ready. On one volume the new gateway cannot get ready while
+the old one runs, so it stops after five minutes, and the old one keeps serving (see
+"Run one gateway per volume" below). To change it on an existing endpoint, run
+`fuzzball endpoint update <endpoint id> --strategy start`.
+
 ## Publishing a model to it
 
 Any workflow can advertise itself by annotating a service endpoint. The gateway reads two
@@ -185,6 +217,27 @@ None of these apply while `Volume` is `ephemeral`.
   anywhere else brings its own `pg_hba.conf`, and with `network: host: true` `initdb`'s
   default `trust` on 127.0.0.1 lets any process on the node connect as superuser. Only a
   data directory this entry initialized is known to close that.
-- **Run one gateway per volume.** Nothing stops a second workflow from mounting the same
-  volume. Its password reset succeeds and rewrites the shared role's password, so the first
-  workflow's `DATABASE_URL` stops working while both keep looking healthy.
+- **Run one gateway per volume.** Two databases on one volume corrupt it, and Fuzzball
+  lets a second workflow mount a volume that another one uses. The entry enforces it
+  instead, in two steps:
+  - Before the database starts, a `volume-guard` job waits up to five minutes for the
+    workflow that last ran a database on the volume to end. If it still runs after five
+    minutes, or its status cannot be read for that long, the new gateway stops and the
+    old one keeps serving. `fuzzball workflow log <workflow> volume-guard` shows why and
+    what to do.
+  - The running database holds a file lock on the volume for as long as postgres runs,
+    and the system drops it however postgres stops. A second database waits up to two
+    minutes for the lock, then stops with `FATAL: another gateway database is running`.
+
+  The lock needs util-linux `flock` in `DatabaseImage`: the Debian-based postgres tags
+  have it, and with an alpine tag the database stops with a `FATAL` that says so.
+  Storage without file locks, such as Lustre mounted without its `flock` option, gets
+  only the `volume-guard` check, and the database log warns about it. Storage whose
+  locks are node-local gets the lock on every node and logs nothing, so there the lock
+  stops only a second database on the same node. That covers Lustre mounted with
+  `localflock`, NFS mounted with `nolock` or `local_lock`, and BeeGFS without global file
+  locks. On an empty volume the lock is taken only once postgres is up, because `initdb`
+  needs the volume empty. Two gateways started on one empty volume at the same moment can
+  both run a database briefly before one of them stops. A volume last used by a gateway
+  from before these checks carries no record and no lock, so its first start is not
+  checked.
