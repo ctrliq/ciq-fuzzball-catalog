@@ -48,9 +48,12 @@
 {{- if and (eq $auth "api-key") (not (or $api_key_secret $api_key)) }}
   {{- fail "EndpointAuth=api-key needs ApiKeySecret or ApiKey" }}
 {{- end }}
-{{- /* Discovery reads the endpoints API, which an api-key run has no identity for. */}}
-{{- if and (eq $auth "api-key") (not $endpoint) }}
-  {{- fail "EndpointAuth=api-key needs an explicit Endpoint: only gateway discovery can find one" }}
+{{- /* A key works on its gateway from anywhere, so it goes only to an endpoint
+       the user named. Discovery accepts any endpoint that claims to be a
+       gateway, including one another member of the organization started to
+       collect keys. */}}
+{{- if and (or $api_key_secret $api_key) (not $endpoint) }}
+  {{- fail "ApiKeySecret and ApiKey need an explicit Endpoint: a key is sent only to the endpoint you name, never to a discovered one. Set Endpoint to the gateway the key belongs to, or, with EndpointAuth=fuzzball-token on a cluster that signs caller identity, leave the key empty" }}
 {{- end }}
 
 {{- $token_lifetime := int .TokenLifetime }}
@@ -530,9 +533,9 @@ services:
                       expires_at = mint(state, endpoint_id)
                   except HttpError as err:
                       if err.code in (400, 412):
-                          # Refused for good: the endpoint is public and takes no
-                          # token, or its workflow has ended. Asking again every
-                          # pass changes nothing either way.
+                          # Refused for good, most often because the endpoint's
+                          # workflow has ended: asking again every pass changes
+                          # nothing.
                           refused.add(endpoint_id)
                           print("MINT-REFUSED", endpoint_id, repr(err), flush=True)
                           continue

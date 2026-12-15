@@ -60,10 +60,12 @@ and sets the current one on every request. `MINTED` in a service's log marks
 each rotation, `MINT-FAILED` a pass that kept the previous token, and
 `MINT-REFUSED` an endpoint whose workflow has ended.
 
-A key is needed only for a **public** endpoint (nothing is signed there, so the
-key is the barrier), a **third-party/external** OpenAI-compatible API, or a
-cluster whose nodes **do not sign caller identity** (the gateway falls back to
-its own key check). Supply it via `EndpointTokenSecret` (preferred) or
+A key is needed only for **another organization's public** endpoint (the server
+mints a public endpoint's token only for members of its organization), a
+**third-party/external** OpenAI-compatible API, or a cluster whose nodes **do
+not sign caller identity** (the gateway falls back to its own key check). A
+public endpoint in your own organization needs no key: the services mint its
+token like any other. Supply a key via `EndpointTokenSecret` (preferred) or
 `EndpointToken`; a key that is sent decides the request, and the signed identity
 is used only when no key is sent. haiku.rag sends that key as a bearer, so the
 one case rag cannot serve is a non-signing cluster fronted by a LiteLLM gateway,
