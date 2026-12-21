@@ -31,14 +31,16 @@ defaults:
         volume: data_volume
 
 jobs:
+  # Download jobs create their own directory because a missing cwd gets created as root
   download-params:
-    cwd: /data/alphafold2/params
+    cwd: /data
     image:
       uri: docker://p3terx/aria2-pro
     policy:
       timeout:
         execute: 8h0m0s
     env:
+      - DB_DIR=/data/alphafold2/params
       - PARAMS_URL=https://storage.googleapis.com/alphafold/alphafold_params_2022-12-06.tar
       - PARAMS_FILENAME=alphafold_params_2022-12-06.tar
     command:
@@ -47,6 +49,9 @@ jobs:
       - |
         #!/bin/sh
         echo "Starting AlphaFold params download"
+
+        [ -w "$DB_DIR" ] || rmdir "$DB_DIR" 2>/dev/null
+        mkdir -p "$DB_DIR" && cd "$DB_DIR" || exit 1
 
         sync
         sleep 1
@@ -67,13 +72,14 @@ jobs:
         size: 2GB
 
   download-bfd:
-    cwd: /data/alphafold2/bfd
+    cwd: /data
     image:
       uri: docker://p3terx/aria2-pro
     policy:
       timeout:
         execute: 48h0m0s
     env:
+      - DB_DIR=/data/alphafold2/bfd
       - BFD_FILENAME=bfd_metaclust_clu_complete_id30_c90_final_seq.sorted_opt.tar.gz
       - BFD_BASE_NAME=bfd_metaclust_clu_complete_id30_c90_final_seq.sorted_opt
       - BFD_URL=https://storage.googleapis.com/alphafold-databases/casp14_versions/bfd_metaclust_clu_complete_id30_c90_final_seq.sorted_opt.tar.gz
@@ -83,6 +89,9 @@ jobs:
       - |
         #!/bin/sh
         echo "Starting BFD database download"
+
+        [ -w "$DB_DIR" ] || rmdir "$DB_DIR" 2>/dev/null
+        mkdir -p "$DB_DIR" && cd "$DB_DIR" || exit 1
 
         sync
         sleep 1
@@ -111,13 +120,14 @@ jobs:
         size: 2GB
 
   download-uniref30:
-    cwd: /data/alphafold2/uniref30
+    cwd: /data
     image:
       uri: docker://p3terx/aria2-pro
     policy:
       timeout:
         execute: 24h0m0s
     env:
+      - DB_DIR=/data/alphafold2/uniref30
       - UNIREF30_FILENAME=UniRef30_2021_03.tar.gz
       - UNIREF30_URL=https://storage.googleapis.com/alphafold-databases/v2.3/UniRef30_2021_03.tar.gz
     command:
@@ -126,6 +136,9 @@ jobs:
       - |
         #!/bin/sh
         echo "Starting UniRef30 database download"
+
+        [ -w "$DB_DIR" ] || rmdir "$DB_DIR" 2>/dev/null
+        mkdir -p "$DB_DIR" && cd "$DB_DIR" || exit 1
 
         sync
         sleep 1
@@ -152,13 +165,14 @@ jobs:
         size: 2GB
 
   download-uniref90:
-    cwd: /data/alphafold2/uniref90
+    cwd: /data
     image:
       uri: docker://p3terx/aria2-pro
     policy:
       timeout:
         execute: 24h0m0s
     env:
+      - DB_DIR=/data/alphafold2/uniref90
       - UNIREF90_URL=https://ftp.ebi.ac.uk/pub/databases/uniprot/uniref/uniref90/uniref90.fasta.gz
       - UNIREF90_GZ_FILE=uniref90.fasta.gz
       - UNIREF90_FASTA_FILE=uniref90.fasta
@@ -168,6 +182,9 @@ jobs:
       - |
         #!/bin/sh
         echo "Starting UniRef90 database download"
+
+        [ -w "$DB_DIR" ] || rmdir "$DB_DIR" 2>/dev/null
+        mkdir -p "$DB_DIR" && cd "$DB_DIR" || exit 1
 
         sync
         sleep 1
@@ -188,8 +205,9 @@ jobs:
 
 {{- if eq .ModelPreset "multimer" }}
   download-uniprot-trembl:
-    cwd: /data/alphafold2/uniprot
+    cwd: /data
     env:
+      - DB_DIR=/data/alphafold2/uniprot
       - TREMBL_FILENAME=uniprot_trembl.fasta.gz
       - TREMBL_URL=https://ftp.ebi.ac.uk/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_trembl.fasta.gz
     image:
@@ -203,6 +221,9 @@ jobs:
       - |
         #!/bin/sh
         echo "Starting UniProt TrEMBL download"
+
+        [ -w "$DB_DIR" ] || rmdir "$DB_DIR" 2>/dev/null
+        mkdir -p "$DB_DIR" && cd "$DB_DIR" || exit 1
 
         sync
         sleep 1
@@ -230,8 +251,9 @@ jobs:
         size: 2GB
 
   download-uniprot-sprot:
-    cwd: /data/alphafold2/uniprot
+    cwd: /data
     env:
+      - DB_DIR=/data/alphafold2/uniprot
       - SPROT_FILENAME=uniprot_sprot.fasta.gz
       - SPROT_URL=https://ftp.ebi.ac.uk/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_sprot.fasta.gz
     image:
@@ -245,6 +267,9 @@ jobs:
       - |
         #!/bin/sh
         echo "Starting UniProt SwissProt download"
+
+        [ -w "$DB_DIR" ] || rmdir "$DB_DIR" 2>/dev/null
+        mkdir -p "$DB_DIR" && cd "$DB_DIR" || exit 1
 
         sync
         sleep 1
@@ -277,7 +302,9 @@ jobs:
         status: FINISHED
       - name: download-uniprot-trembl
         status: FINISHED
-    cwd: /data/alphafold2/uniprot
+    cwd: /data
+    env:
+      - DB_DIR=/data/alphafold2/uniprot
     image:
       uri: docker://p3terx/aria2-pro
     policy:
@@ -289,6 +316,9 @@ jobs:
       - |
         #!/bin/sh
         echo "Starting UniProt concatenation"
+
+        [ -w "$DB_DIR" ] || rmdir "$DB_DIR" 2>/dev/null
+        mkdir -p "$DB_DIR" && cd "$DB_DIR" || exit 1
 
         sync
         sleep 1
@@ -308,7 +338,7 @@ jobs:
 {{- end }}
 
   download-mgnify:
-    cwd: /data/alphafold2/mgnify
+    cwd: /data
     image:
       uri: docker://p3terx/aria2-pro
     policy:
@@ -317,6 +347,7 @@ jobs:
       timeout:
         execute: 8h0m0s
     env:
+      - DB_DIR=/data/alphafold2/mgnify
       - MGNIFY_FILENAME=mgy_clusters_2022_05.fa.gz
       - MGNIFY_EXTRACTED=mgy_clusters_2022_05.fa
       - MGNIFY_URL=https://storage.googleapis.com/alphafold-databases/v2.3/mgy_clusters_2022_05.fa.gz
@@ -326,6 +357,9 @@ jobs:
       - |
         #!/bin/sh
         echo "Starting MGnify database download"
+
+        [ -w "$DB_DIR" ] || rmdir "$DB_DIR" 2>/dev/null
+        mkdir -p "$DB_DIR" && cd "$DB_DIR" || exit 1
 
         sync
         sleep 1
@@ -349,7 +383,7 @@ jobs:
 
 {{- if eq .ModelPreset "monomer" }}
   download-pdb70:
-    cwd: /data/alphafold2/pdb70
+    cwd: /data
     image:
       uri: docker://p3terx/aria2-pro
     policy:
@@ -358,6 +392,7 @@ jobs:
       timeout:
         execute: 8h0m0s
     env:
+      - DB_DIR=/data/alphafold2/pdb70
       - PDB70_FILENAME=pdb70_from_mmcif_200401.tar.gz
       - PDB70_EXTRACTED_DIR=pdb70_from_mmcif_200401
       - PDB70_URL=http://wwwuser.gwdg.de/~compbiol/data/hhsuite/databases/hhsuite_dbs/old-releases/pdb70_from_mmcif_200401.tar.gz
@@ -367,6 +402,9 @@ jobs:
       - |
         #!/bin/sh
         echo "Starting PDB70 database download"
+
+        [ -w "$DB_DIR" ] || rmdir "$DB_DIR" 2>/dev/null
+        mkdir -p "$DB_DIR" && cd "$DB_DIR" || exit 1
 
         sync
         sleep 1
@@ -392,8 +430,9 @@ jobs:
 
 {{- if eq .ModelPreset "multimer" }}
   download-pdb-seqres:
-    cwd: /data/alphafold2/pdb_seqres
+    cwd: /data
     env:
+      - DB_DIR=/data/alphafold2/pdb_seqres
       - SEQRES_FILE=pdb_seqres.txt
       - SEQRES_URL=https://files.rcsb.org/pub/pdb/derived_data/pdb_seqres.txt.gz
     image:
@@ -409,6 +448,9 @@ jobs:
       - |
         #!/bin/sh
         echo "Starting PDB seqres download"
+
+        [ -w "$DB_DIR" ] || rmdir "$DB_DIR" 2>/dev/null
+        mkdir -p "$DB_DIR" && cd "$DB_DIR" || exit 1
 
         sync
         sleep 1
@@ -435,7 +477,7 @@ jobs:
 {{- end }}
 
   download-pdb-mmcif:
-    cwd: /data/alphafold2/pdb-mmcif
+    cwd: /data
     image:
       uri: docker://eeacms/rsync
     policy:
@@ -444,6 +486,7 @@ jobs:
       timeout:
         execute: 12h0m0s
     env:
+      - DB_DIR=/data/alphafold2/pdb-mmcif
       - RAW_DIR=/data/alphafold2/pdb-mmcif/raw
       - MMCIF_DIR=/data/alphafold2/pdb-mmcif/mmcif-files
       - RSYNC_URL=rsync.rcsb.org::ftp_data/structures/divided/mmCIF/
@@ -453,6 +496,9 @@ jobs:
       - |
         #!/bin/sh
         echo "Starting PDB mmCIF download"
+
+        [ -w "$DB_DIR" ] || rmdir "$DB_DIR" 2>/dev/null
+        mkdir -p "$DB_DIR" && cd "$DB_DIR" || exit 1
 
         sync
         sleep 1
@@ -481,7 +527,7 @@ jobs:
         size: 2GB
 
   download-pdb-obsolete:
-    cwd: /data/alphafold2/pdb-mmcif
+    cwd: /data
     image:
       uri: docker://p3terx/aria2-pro
     policy:
@@ -490,6 +536,7 @@ jobs:
       timeout:
         execute: 1h0m0s
     env:
+      - DB_DIR=/data/alphafold2/pdb-mmcif
       - OBSOLETE_FILE=obsolete.dat
       - OBSOLETE_URL=https://files.wwpdb.org/pub/pdb/data/status/obsolete.dat
     command:
@@ -498,6 +545,9 @@ jobs:
       - |
         #!/bin/sh
         echo "Starting PDB obsolete file download"
+
+        [ -w "$DB_DIR" ] || rmdir "$DB_DIR" 2>/dev/null
+        mkdir -p "$DB_DIR" && cd "$DB_DIR" || exit 1
 
         sync
         sleep 1
